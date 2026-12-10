@@ -33,21 +33,50 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Android SDK packages
+      - name: Verify Android SDK packages
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
+          echo "SDK_ROOT=$SDK_ROOT"
+          REQUIRED=(
+            "platforms/android-36"
+            "platforms/android-36.1"
+            "build-tools/36.1.0"
+            "platform-tools"
+          )
+          MISSING=()
+          for pkg in "${REQUIRED[@]}"; do
+            if [ -d "$SDK_ROOT/$pkg" ]; then
+              echo "present: $pkg"
+            else
+              echo "missing: $pkg"
+              MISSING+=("$pkg")
+            fi
+          done
+          if [ "${#MISSING[@]}" -eq 0 ]; then
+            echo "All required SDK packages are preinstalled."
+            exit 0
+          fi
+
+          SDKMANAGER=""
+          if [ -d "$SDK_ROOT/cmdline-tools" ]; then
+            while IFS= read -r candidate; do
+              SDKMANAGER="$candidate"
+              break
+            done < <(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort)
+          fi
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager > /dev/null 2>&1; then
             SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found and required packages are missing: ${MISSING[*]}"
+            exit 1
           fi
           echo "sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" --install \
-            "platform-tools" \
-            "platforms;android-36" \
-            "platforms;android-36.1" \
-            "build-tools;36.1.0"
+          for pkg in "${MISSING[@]}"; do
+            "$SDKMANAGER" --install "$(echo "$pkg" | tr '/' ';')"
+          done
 
       - name: Generate debug keystore
         run: |
